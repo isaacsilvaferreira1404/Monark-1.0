@@ -58,7 +58,10 @@ const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
     standardHeaders: "draft-8",
-    legacyHeaders: false
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({
+        error: "Muitas tentativas de acesso. Aguarde 15 minutos antes de tentar novamente."
+    })
 });
 
 const adminLimiter = rateLimit({
