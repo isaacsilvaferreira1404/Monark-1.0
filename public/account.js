@@ -28,6 +28,21 @@
     let productImagePreviewUrl = "";
 
     const setMessage = text => { message.textContent = text; };
+    const readApiResponse = async response => {
+        const body = await response.text();
+        let data = {};
+        try { data = body ? JSON.parse(body) : {}; } catch {
+            if (response.status === 429) throw new Error("Muitas tentativas de acesso. Aguarde 15 minutos e tente novamente.");
+            throw new Error("O servidor retornou uma resposta inesperada. Tente novamente em instantes.");
+        }
+        if (!response.ok) {
+            throw new Error(data.error || data.message || (response.status === 429
+                ? "Muitas tentativas de acesso. Aguarde 15 minutos e tente novamente."
+                : "Não foi possível concluir a solicitação."));
+        }
+        return data;
+    };
+
     const setProductFeedback = text => { adminProductFeedback.textContent = text; };
 
     const clearProductImagePreview = () => {
@@ -99,7 +114,7 @@
     const refreshUser = async () => {
         const response = await fetch(`${apiUrl}/api/auth/me`, { credentials: "include" });
         if (!response.ok) throw new Error("Não foi possível verificar a sessão.");
-        syncUser((await response.json()).user);
+        syncUser((await readApiResponse(response)).user);
     };
 
     openButton.addEventListener("click", open);
@@ -126,8 +141,7 @@
                     password: document.getElementById("auth-password").value
                 })
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || "Não foi possível concluir.");
+            await readApiResponse(response);
             await refreshUser();
             setMessage(registerMode ? "Conta criada com sucesso." : "Login realizado com sucesso.");
             setTimeout(close, 900);
@@ -147,8 +161,7 @@
                 credentials: "include",
                 body: JSON.stringify({ name: profileName.value, phone: profilePhone.value })
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || "Não foi possível salvar o perfil.");
+            const data = await readApiResponse(response);
             syncUser(data);
             setMessage("Dados da conta salvos com sucesso.");
         } catch (error) {
