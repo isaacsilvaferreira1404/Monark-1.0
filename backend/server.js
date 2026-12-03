@@ -236,14 +236,47 @@ app.post("/api/auth/logout", async (req, res) => {
 const lookupDeliveryAddress = async postalCode => {
     const normalizedPostalCode = String(postalCode || "").replace(/\D/g, "");
     if (!/^\d{8}$/.test(normalizedPostalCode)) throw new Error("Informe um CEP válido com 8 dígitos.");
-    const response = await fetch(`https://brasilapi.com.br/api/cep/v2/${normalizedPostalCode}`, {
-        signal: AbortSignal.timeout(8000)
-    });
-    if (!response.ok) throw new Error(response.status === 404 ? "CEP não encontrado." : "Não foi possível consultar o CEP. Tente novamente.");
-    const data = await response.json();
-    const latitude = Number(data.location?.coordinates?.latitude);
-    const longitude = Number(data.location?.coordinates?.longitude);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("Não foi possível calcular a distância para este CEP.");
+    // A consulta de CEP não deve falhar apenas porque o provedor não possui coordenadas.
+    let data;
+    try {
+        const response = await fetch(`https://brasilapi.com.br/api/cep/v2/${normalizedPostalCode}`, {
+            signal: AbortSignal.timeout(8000)
+        });
+        if (response.ok) data = await response.json();
+    } catch (_) { /* tenta o provedor alternativo */ }
+    if (!data) {
+        try {
+            const response = await fetch(`https://viacep.com.br/ws/${normalizedPostalCode}/json/`, {
+                signal: AbortSignal.timeout(8000)
+            });
+            if (response.ok) {
+                const fallback = await response.json();
+                if (!fallback.erro) data = {
+                    street: fallback.logradouro, neighborhood: fallback.bairro,
+                    city: fallback.localidade, state: fallback.uf
+                };
+            }
+        } catch (_) { /* informa falha abaixo */ }
+    }
+    if (!data) throw new Error("CEP não encontrado ou serviço de consulta indisponível. Tente novamente.");
+    let latitude = Number(data.location?.coordinates?.latitude);
+    let longitude = Number(data.location?.coordinates?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        // Geocodificação complementar para CEPs sem coordenadas na BrasilAPI.
+        const addressQuery = [data.street, data.neighborhood, data.city, data.state, "Brasil"].filter(Boolean).join(", ");
+        try {
+            const geoResponse = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(addressQuery)}`, {
+                headers: { "User-Agent": "MonarkCafeDelivery/1.0 (address lookup)" },
+                signal: AbortSignal.timeout(8000)
+            });
+            if (geoResponse.ok) {
+                const matches = await geoResponse.json();
+                latitude = Number(matches[0]?.lat);
+                longitude = Number(matches[0]?.lon);
+            }
+        } catch (_) { /* endereço encontrado, mas frete indisponível */ }
+    }
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("CEP encontrado, mas não foi possível localizar o endereço para calcular o frete. Tente novamente.");
     const toRadians = degrees => degrees * Math.PI / 180;
     const lat1 = toRadians(storeCoordinates.latitude);
     const lat2 = toRadians(latitude);
